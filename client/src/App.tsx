@@ -1,0 +1,173 @@
+import { useEffect, useRef, useState } from 'react';
+import { io, Socket } from 'socket.io-client';
+import { GamePhase, Player, Block, Candle, TamperChallenge, LeaderboardEntry } from './types';
+import LobbyView from './components/LobbyView';
+import MiningView from './components/MiningView';
+import TransitionView from './components/TransitionView';
+import TradingView from './components/TradingView';
+import LeaderboardView from './components/LeaderboardView';
+import AdminPanel from './components/AdminPanel';
+
+const SERVER_URL = import.meta.env.VITE_SERVER_URL || '';
+
+const DEFAULT_PLAYER: Player = {
+  username: '',
+  coinBalance: 0,
+  usdBalance: 0,
+  hashRateLevel: 1,
+  blocksMined: 0,
+  bestSellPrice: 0,
+  trades: [],
+};
+
+export default function App() {
+  const socketRef = useRef<Socket | null>(null);
+  const playerUsernameRef = useRef('');
+  const [joined, setJoined] = useState(false);
+  const [phase, setPhase] = useState<GamePhase>('LOBBY');
+  const [player, setPlayer] = useState<Player>(DEFAULT_PLAYER);
+  const [latestBlock, setLatestBlock] = useState<Block | null>(null);
+  const [difficultyPrefix, setDifficultyPrefix] = useState('0');
+  const [currentBlockReward, setCurrentBlockReward] = useState(50);
+  const [tamperChallenge, setTamperChallenge] = useState<TamperChallenge | null>(null);
+  const [halvingAlert, setHalvingAlert] = useState<string | null>(null);
+  const [orphanAlert, setOrphanAlert] = useState<string | null>(null);
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [playerCount, setPlayerCount] = useState(0);
+  const [recentBlocks, setRecentBlocks] = useState<Block[]>([]);
+
+  const isAdmin = window.location.pathname === '/admin';
+
+  useEffect(() => {
+    if (isAdmin) return;
+
+    const socket = io(SERVER_URL, { transports: ['websocket'] });
+    socketRef.current = socket;
+
+    socket.on('game_state', (state: {
+      phase: GamePhase; difficultyPrefix: string; currentBlockReward: number;
+      blockHeight: number; latestBlock: Block; candleIndex: number; candles: Candle[];
+      pendingTamperChallenge: TamperChallenge | null; recentBlocks: Block[];
+    }) => {
+      setPhase(state.phase);
+      setDifficultyPrefix(state.difficultyPrefix);
+      setCurrentBlockReward(state.currentBlockReward);
+      setLatestBlock(state.latestBlock);
+      setCandles(state.candles ?? []);
+      setTamperChallenge(state.pendingTamperChallenge);
+      setRecentBlocks(state.recentBlocks ?? [state.latestBlock]);
+    });
+
+    socket.on('player_state', (p: Player) => {
+      console.log('[App] player_state coins:', p.coinBalance, 'blocks:', p.blocksMined);
+      setPlayer(p);
+      playerUsernameRef.current = p.username;
+    });
+    socket.on('phase_change', ({ phase: p }: { phase: GamePhase }) => setPhase(p));
+    socket.on('player_count', (n: number) => setPlayerCount(n));
+    socket.on('leaderboard', (lb: LeaderboardEntry[]) => setLeaderboard(lb));
+    socket.on('final_leaderboard', (lb: LeaderboardEntry[]) => { setLeaderboard(lb); setPhase('ENDED'); });
+
+    socket.on('new_block', ({ block, difficultyPrefix: dp, currentBlockReward: cr }: {
+      block: Block; difficultyPrefix: string; currentBlockReward: number;
+    }) => {
+      console.log('[App] new_block received:', block.index, block.hash?.slice(0,8), 'miner:', block.miner);
+      setLatestBlock(block);
+      setDifficultyPrefix(dp);
+      setCurrentBlockReward(cr);
+      setRecentBlocks(prev => [...prev.slice(-9), block]);
+      if (block.miner !== playerUsernameRef.current) {
+        setOrphanAlert(`⛓️ Block #${block.index} mined by ${block.miner} — your nonce is orphaned, starting fresh`);
+        setTimeout(() => setOrphanAlert(null), 4000);
+      }
+    });
+
+    socket.on('tamper_challenge', (challenge: TamperChallenge) => setTamperChallenge(challenge));
+
+    socket.on('difficulty_changed', ({ difficultyPrefix: dp }: { difficultyPrefix: string }) => {
+      setDifficultyPrefix(dp);
+    });
+
+    socket.on('halving', ({ newReward }: { newReward: number }) => {
+      setCurrentBlockReward(newReward);
+      setHalvingAlert(`Halving! Reward → ${newReward}`);
+      setTimeout(() => setHalvingAlert(null), 8000);
+    });
+
+    socket.on('new_candle', ({ candle }: { candle: Candle }) => {
+      setCandles(prev => [...prev, candle]);
+    });
+
+    const storedUsername = localStorage.getItem('hc_username');
+    if (storedUsername) {
+      playerUsernameRef.current = storedUsername;
+      setPlayer(p => ({ ...p, username: storedUsername }));
+      setJoined(true);
+    }
+
+    // Emit join on every connect/reconnect so socketToUsername stays fresh
+    // This is the ONLY place join is emitted — covers both initial connect and reconnects
+    socket.on('connect', () => {
+      const username = playerUsernameRef.current;
+      if (username) socket.emit('join', { username });
+    });
+
+    return () => { socket.disconnect(); };
+  }, [isAdmin]);
+
+  const handleJoin = (username: string) => {
+    if (!socketRef.current) return;
+    playerUsernameRef.current = username;
+    localStorage.setItem('hc_username', username);
+    socketRef.current.emit('join', { username });
+    setPlayer(p => ({ ...p, username }));
+    setJoined(true);
+  };
+
+  if (isAdmin) return <AdminPanel />;
+
+  if (!joined || phase === 'LOBBY') {
+    return (
+      <LobbyView
+        playerCount={playerCount}
+        onJoin={handleJoin}
+      />
+    );
+  }
+
+  if (phase === 'MINING') {
+    return (
+      <MiningView
+        socket={socketRef.current!}
+        player={player}
+        latestBlock={latestBlock}
+        difficultyPrefix={difficultyPrefix}
+        currentBlockReward={currentBlockReward}
+        tamperChallenge={tamperChallenge}
+        halvingAlert={halvingAlert}
+        orphanAlert={orphanAlert}
+        phase={phase}
+        recentBlocks={recentBlocks}
+      />
+    );
+  }
+
+  if (phase === 'TRANSITION') return <TransitionView />;
+
+  if (phase === 'TRADING') {
+    return (
+      <TradingView
+        socket={socketRef.current!}
+        player={player}
+        candles={candles}
+      />
+    );
+  }
+
+  if (phase === 'ENDED') {
+    return <LeaderboardView leaderboard={leaderboard} myUsername={player.username} />;
+  }
+
+  return null;
+}
