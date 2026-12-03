@@ -101,7 +101,7 @@ export default function App() {
       setCurrentBlockReward(cr);
       setRecentBlocks(prev => [...prev.slice(-9), block]);
       if (block.miner !== playerUsernameRef.current) {
-        setOrphanAlert(`⛓️ Block #${block.index} mined by ${block.miner} — your nonce is orphaned, starting fresh`);
+        setOrphanAlert(`Block #${block.index} mined by ${block.miner} — nonce orphaned, restarting on new tip.`);
         setTimeout(() => setOrphanAlert(null), 4000);
       }
     });

@@ -51,7 +51,7 @@ export default function MerkleTreeVisualizer({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-amber-400 font-bold text-sm">🌳 Merkle Tree Visualization</span>
+          <span className="text-zinc-200 font-semibold text-sm">Merkle Tree</span>
           <span
             className={`text-xs font-mono px-2 py-0.5 rounded border ${
               isCandidate
@@ -72,7 +72,7 @@ export default function MerkleTreeVisualizer({
                   : 'bg-red-950/70 border-red-600 text-red-300'
               }`}
             >
-              {rootMatchesExpected ? '✓ Root Verified' : '✕ Root Mismatch'}
+              {rootMatchesExpected ? 'Root Verified' : 'Root Mismatch'}
             </span>
           )}
         </div>
@@ -84,7 +84,7 @@ export default function MerkleTreeVisualizer({
               onClick={onResetToCandidate}
               className="text-xs px-2.5 py-1 rounded bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-600/60 text-emerald-200 transition-colors"
             >
-              ← Back to Live Candidate
+              Back to Live Candidate
             </button>
           )}
           <button
@@ -108,7 +108,7 @@ export default function MerkleTreeVisualizer({
               <span className="text-emerald-300 break-all">{formatHash(blockHash, showFullHashes, 14)}</span>
             </div>
             <div className="flex flex-col items-center text-slate-600 text-[10px] font-mono my-1">
-              <span>▲ feeds into header</span>
+              <span>feeds into header</span>
             </div>
           </>
         )}
@@ -296,7 +296,7 @@ function LeafColumn({
         }`}
       />
       <div className="text-[10px] font-mono text-slate-500 mb-1">
-        {leaf.isDuplicated ? '↺ odd leaf duplicated' : '▲ SHA-256'}
+        {leaf.isDuplicated ? 'odd leaf duplicated' : 'SHA-256'}
       </div>
 
       {leaf.isDuplicated && dupSourceTx ? (

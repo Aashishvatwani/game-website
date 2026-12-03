@@ -71,8 +71,8 @@ export default function AdminPanel() {
   const difficulty = (d: number) => adminFetch('/difficulty', { delta: d }).then(fetchTelemetry);
 
   return (
-    <div className="min-h-screen p-6 max-w-4xl mx-auto">
-      <h1 className="text-3xl font-bold text-amber-400 mb-6">⚙️ Admin Dashboard</h1>
+    <div className="min-h-screen bg-zinc-950 p-6 max-w-4xl mx-auto">
+      <h1 className="text-2xl font-bold text-zinc-100 mb-6 tracking-tight">Admin Dashboard</h1>
 
       {/* Telemetry */}
       {telemetry && (
@@ -118,7 +118,7 @@ export default function AdminPanel() {
         <h3 className="text-slate-300 font-bold mb-3">Event Triggers</h3>
         <div className="flex gap-3 flex-wrap">
           <button onClick={halving} className="bg-amber-700 hover:bg-amber-600 text-white font-bold px-4 py-2 rounded">
-            🔔 Trigger Halving
+            Trigger Halving
           </button>
           <button onClick={() => difficulty(1)} className="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded">
             Difficulty +1 (harder)
@@ -138,7 +138,7 @@ export default function AdminPanel() {
               <div key={e.username} className="flex justify-between text-sm px-2 py-1 bg-slate-800 rounded">
                 <span className="text-slate-400">{i + 1}.</span>
                 <span className="text-slate-100 flex-1 ml-2">{e.username}</span>
-                <span className="text-emerald-400">${e.usdBalance.toFixed(2)}</span>
+                <span className="text-emerald-400 font-mono">Rs. {e.usdBalance.toFixed(2)}</span>
                 <span className="text-amber-400 ml-4">{e.blocksMined} blocks</span>
               </div>
             ))}

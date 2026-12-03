@@ -43,8 +43,8 @@ export default function MiningView({
   const [locked, setLocked] = useState(false);
   const [lockTimer, setLockTimer] = useState(0);
   const [tamperDismissed, setTamperDismissed] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('');
-  const [debugLog, setDebugLog] = useState<string[]>([]);
+  const [statusMsg, setStatusMsg] = useState<{ text: string; isError: boolean } | null>(null);
+  const [activityNote, setActivityNote] = useState('Waiting for block activity');
 
   // Smart default selection — auto-select 2 valid modest/medium-fee txs when a new round arrives
   const [selectedTxIds, setSelectedTxIds] = useState<string[]>([]);
@@ -112,7 +112,7 @@ export default function MiningView({
   };
 
   const addLog = useCallback((msg: string) => {
-    setDebugLog(prev => [...prev.slice(-4), msg]);
+    setActivityNote(msg);
   }, []);
 
   const computeHash = useCallback(async (n: number): Promise<string> => {
@@ -125,7 +125,7 @@ export default function MiningView({
   const submitBlock = useCallback((n: number) => {
     const lb = latestBlockRef.current;
     if (!lb) return;
-    addLog(`📤 Submitting nonce=${n} block #${lb.index + 1} (${selectedTxIdsRef.current.length} txs)`);
+    addLog(`Submitting nonce ${n} for block #${lb.index + 1}`);
     socket.emit('submit_block', {
       nonce: n,
       selectedTxIds: selectedTxIdsRef.current,
@@ -143,7 +143,7 @@ export default function MiningView({
     if (submitTimeoutRef.current) clearTimeout(submitTimeoutRef.current);
     setNonce(0);
     setCurrentHash('');
-    addLog(`⛓ New tip: block #${latestBlock?.index ?? 0} → mining #${(latestBlock?.index ?? 0) + 1}`);
+    addLog(`Mining block #${(latestBlock?.index ?? 0) + 1} on tip #${latestBlock?.index ?? 0}`);
   }, [latestBlock?.hash, latestBlock?.index, addLog]);
 
   // Update hash display whenever nonce, tip, or Merkle selection changes
@@ -180,8 +180,8 @@ export default function MiningView({
     const intervals = times.slice(1).map((t, i) => (t - times[i]) / 1000);
     const avg = intervals.reduce((a, b) => a + b, 0) / intervals.length;
     setMyPrefix(prev => {
-      if (avg < 10 && prev.length < 6) { const next = prev + '0'; addLog(`📈 Difficulty ↑ → ${next}…`); return next; }
-      if (avg > 30 && prev.length > 1) { const next = prev.slice(0, -1); addLog(`📉 Difficulty ↓ → ${next}…`); return next; }
+      if (avg < 10 && prev.length < 6) { const next = prev + '0'; addLog(`Target difficulty increased to ${next}`); return next; }
+      if (avg > 30 && prev.length > 1) { const next = prev.slice(0, -1); addLog(`Target difficulty eased to ${next}`); return next; }
       return prev;
     });
   }, [addLog]);
@@ -195,7 +195,7 @@ export default function MiningView({
         setMyPrefix(prev => {
           if (prev.length <= 1) return prev;
           const next = prev.slice(0, -1);
-          addLog(`📉 No block in ${Math.round(elapsed)}s → ${next}…`);
+          addLog(`Target difficulty eased to ${next} after ${Math.round(elapsed)}s`);
           return next;
         });
       }
@@ -235,20 +235,20 @@ export default function MiningView({
   useEffect(() => {
     socket.on('block_rejected', ({ reason }: { reason: string }) => {
       submittingRef.current = false;
-      addLog(`❌ Rejected: ${reason}`);
+      addLog(`Rejected: ${reason}`);
     });
     socket.on('mining_error', ({ message }: { message: string }) => {
       submittingRef.current = false;
-      setStatusMsg(`⛔ ${message}`);
-      addLog(`⛔ ${message}`);
+      setStatusMsg({ text: message, isError: true });
+      addLog(message);
     });
     socket.on('mining_lockout', ({ seconds, message }: { seconds: number; message?: string }) => {
       setLocked(true);
       setLockTimer(seconds);
       if (message) {
-        setStatusMsg(`⛔ ${message} (${seconds}s cooldown)`);
+        setStatusMsg({ text: `${message} (${seconds}s cooldown)`, isError: true });
       } else {
-        setStatusMsg(prev => prev || `⛔ Invalid block submitted! ${seconds}s cooldown.`);
+        setStatusMsg(prev => prev ?? { text: `Invalid block submitted (${seconds}s cooldown).`, isError: true });
       }
     });
     return () => {
@@ -285,8 +285,8 @@ export default function MiningView({
     if (!tamperChallenge || tamperDismissed) return;
     const choseValid = tamperChallenge.validIsA ? choseA : !choseA;
     setTamperDismissed(true);
-    if (choseValid) setStatusMsg('✅ Correct! Mining resumed.');
-    else { setLocked(true); setLockTimer(10); setStatusMsg('⛔ Wrong! 10-second lockout.'); }
+    if (choseValid) setStatusMsg({ text: 'Tamper check passed. Mining resumed.', isError: false });
+    else { setLocked(true); setLockTimer(10); setStatusMsg({ text: 'Incorrect block selected. 10-second cooldown.', isError: true }); }
     socket.emit('resolve_tamper', { choseValid });
   };
 
@@ -306,50 +306,54 @@ export default function MiningView({
     : null;
 
   return (
-    <div className="min-h-screen p-4 max-w-5xl mx-auto">
+    <div className="min-h-screen bg-zinc-950 p-4 max-w-5xl mx-auto">
       {halvingAlert && (
-        <div className="bg-amber-900 border border-amber-500 text-amber-300 text-center py-3 px-4 rounded-xl mb-4 font-bold text-lg animate-pulse">
-          🔔 HALVING EVENT! Block reward cut to {currentBlockReward} coins!
+        <div className="bg-amber-950/70 border border-amber-500/70 text-amber-200 text-center py-2.5 px-4 rounded-xl mb-4 font-semibold text-sm">
+          Halving Event: Block subsidy reduced to {currentBlockReward} coins
         </div>
       )}
       {orphanAlert && (
-        <div className="bg-slate-800 border border-slate-500 text-slate-300 text-center py-2 px-4 rounded-xl mb-4 text-sm">
+        <div className="bg-zinc-900 border border-zinc-700 text-zinc-300 text-center py-2 px-4 rounded-xl mb-4 text-xs font-mono">
           {orphanAlert}
         </div>
       )}
 
       {/* HUD */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-        <div className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-center">
-          <div className="text-slate-400 text-xs">COINS</div>
-          <div className="text-emerald-400 font-bold text-xl">{player.coinBalance.toFixed(2)}</div>
+        <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 text-center">
+          <div className="text-zinc-500 text-[11px] font-mono uppercase tracking-wider">Coins</div>
+          <div className="text-emerald-400 font-mono font-bold text-xl mt-0.5">{player.coinBalance.toFixed(2)}</div>
         </div>
-        <div className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-center">
-          <div className="text-slate-400 text-xs">BLOCKS MINED</div>
-          <div className="text-amber-400 font-bold text-xl">{player.blocksMined}</div>
+        <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 text-center">
+          <div className="text-zinc-500 text-[11px] font-mono uppercase tracking-wider">Blocks Mined</div>
+          <div className="text-amber-400 font-mono font-bold text-xl mt-0.5">{player.blocksMined}</div>
         </div>
-        <div className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-center">
-          <div className="text-slate-400 text-xs">MY TARGET</div>
-          <div className="text-amber-300 font-bold text-xl font-mono">{myPrefixRef.current}…</div>
+        <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 text-center">
+          <div className="text-zinc-500 text-[11px] font-mono uppercase tracking-wider">Target Prefix</div>
+          <div className="text-amber-300 font-mono font-bold text-xl mt-0.5">{myPrefixRef.current}…</div>
         </div>
-        <div className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-center">
-          <div className="text-slate-400 text-xs">FEES EARNED</div>
-          <div className="text-emerald-300 font-bold text-xl">{(player.totalFeesEarned ?? 0).toFixed(2)}</div>
+        <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 text-center">
+          <div className="text-zinc-500 text-[11px] font-mono uppercase tracking-wider">Fees Earned</div>
+          <div className="text-emerald-300 font-mono font-bold text-xl mt-0.5">{(player.totalFeesEarned ?? 0).toFixed(2)}</div>
         </div>
       </div>
 
-      {/* Debug log */}
-      <div className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 mb-4 font-mono text-xs text-slate-500 space-y-0.5">
-        <div>Phase: <span className={phase === 'MINING' ? 'text-emerald-400' : 'text-red-400'}>{phase}</span> — Tip: block #{latestBlock?.index ?? '?'}</div>
-        {debugLog.length === 0 && <div>Waiting for activity…</div>}
-        {debugLog.map((l, i) => <div key={i}>{l}</div>)}
+      {/* Compact status bar */}
+      <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-lg px-3.5 py-2 mb-4 flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-zinc-400">
+        <div className="flex items-center gap-2">
+          <span className={`h-1.5 w-1.5 rounded-full ${phase === 'MINING' ? 'bg-emerald-400' : 'bg-red-400'}`} />
+          <span>Phase: <span className="text-zinc-200">{phase}</span></span>
+          <span className="text-zinc-700">|</span>
+          <span>Tip: <span className="text-zinc-200">#{latestBlock?.index ?? '?'}</span></span>
+        </div>
+        <div className="text-zinc-500 truncate">{activityNote}</div>
       </div>
 
       {/* Block Chain Visualization */}
       <div className="mb-4">
-        <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
-          <span>BLOCKCHAIN — last {recentBlocks.length} blocks</span>
-          <span className="text-slate-500">Click any block to inspect its Merkle Root</span>
+        <div className="flex items-center justify-between text-zinc-400 text-xs mb-2">
+          <span className="font-mono uppercase tracking-wider text-[11px]">Blockchain — last {recentBlocks.length} blocks</span>
+          <span className="text-zinc-500">Click any block to inspect its Merkle Root</span>
         </div>
         <div className="flex items-center gap-1 overflow-x-auto pb-2">
           {recentBlocks.map((b, i) => {
@@ -362,65 +366,68 @@ export default function MiningView({
                   type="button"
                   onClick={() => setInspectedBlockIndex(isInspected ? null : b.index)}
                   title={`Inspect Block #${b.index} Merkle Tree`}
-                  className={`text-left rounded-lg border p-2 w-32 transition-all ${
-                    isGenesis ? 'border-slate-600 bg-slate-800' :
-                    isYours ? 'border-emerald-600 bg-emerald-950' :
-                    'border-slate-600 bg-slate-900'
+                  className={`text-left rounded-lg border p-2.5 w-32 transition-all ${
+                    isGenesis ? 'border-zinc-700 bg-zinc-900' :
+                    isYours ? 'border-emerald-700/80 bg-emerald-950/40' :
+                    'border-zinc-800 bg-zinc-900/90'
                   } ${isInspected ? 'ring-2 ring-amber-400 border-amber-400' : 'hover:border-amber-500/70'}`}
                 >
                   <div className="flex justify-between items-center mb-1">
-                    <span className="text-slate-400 text-xs">#{b.index}</span>
-                    {isYours && <span className="text-emerald-400 text-xs">you ⛏</span>}
+                    <span className="text-zinc-400 font-mono text-xs">#{b.index}</span>
+                    {isYours && <span className="text-emerald-400 font-mono text-[10px] uppercase">you</span>}
                   </div>
                   <div className="font-mono text-xs text-amber-300 truncate">{b.hash.slice(0, 8)}…</div>
                   <div className="font-mono text-[10px] text-amber-400/80 truncate mt-0.5" title={`Merkle Root: ${b.merkleRoot ?? '—'}`}>
                     MR: {b.merkleRoot ? `${b.merkleRoot.slice(0, 8)}…` : '—'}
                   </div>
                   {!isGenesis && (
-                    <div className="text-slate-500 text-xs mt-1 truncate">{b.miner}</div>
+                    <div className="text-zinc-500 text-xs mt-1 truncate">{b.miner}</div>
                   )}
                   {!isGenesis && (
-                    <div className="text-emerald-400 text-xs">
+                    <div className="text-emerald-400 font-mono text-xs">
                       +{b.reward}
-                      {b.totalFees ? <span className="text-slate-400"> ({b.totalFees}f)</span> : null}
+                      {b.totalFees ? <span className="text-zinc-400"> ({b.totalFees}f)</span> : null}
                     </div>
                   )}
                 </button>
                 {i < recentBlocks.length - 1 && (
-                  <span className="text-slate-600 text-lg">→</span>
+                  <span className="text-zinc-700 text-sm font-mono">→</span>
                 )}
               </div>
             );
           })}
           {/* Candidate block (being mined) */}
-          <span className="text-slate-600 text-lg flex-shrink-0">→</span>
+          <span className="text-zinc-700 text-sm font-mono flex-shrink-0">→</span>
           <button
             type="button"
             onClick={() => setInspectedBlockIndex(null)}
             title="Inspect live Candidate Block Merkle Tree"
-            className={`text-left rounded-lg border border-dashed bg-slate-950 p-2 w-32 flex-shrink-0 animate-pulse transition-all ${
+            className={`text-left rounded-lg border border-dashed bg-zinc-950 p-2.5 w-32 flex-shrink-0 transition-all ${
               inspectedBlock === null
                 ? 'border-amber-400 ring-1 ring-amber-400/60'
-                : 'border-slate-600 hover:border-amber-500/70'
+                : 'border-zinc-700 hover:border-amber-500/70'
             }`}
           >
-            <div className="text-slate-500 text-xs mb-1">#{blockHeaderPreview?.index ?? '?'} ⏳</div>
-            <div className="font-mono text-xs text-slate-600">mining…</div>
+            <div className="flex justify-between items-center text-zinc-400 font-mono text-xs mb-1">
+              <span>#{blockHeaderPreview?.index ?? '?'}</span>
+              <span className="text-[10px] text-amber-400">LIVE</span>
+            </div>
+            <div className="font-mono text-xs text-zinc-500">mining…</div>
             <div className="font-mono text-[10px] text-amber-400/70 truncate mt-0.5">
               MR: {candidateMerkleRoot ? `${candidateMerkleRoot.slice(0, 8)}…` : '…'}
             </div>
-            <div className="text-slate-600 text-xs mt-1">nonce: {nonce}</div>
+            <div className="text-zinc-500 font-mono text-xs mt-1">nonce: {nonce}</div>
           </button>
         </div>
       </div>
 
       {/* Tamper Challenge */}
       {tamperChallenge && !tamperDismissed && (
-        <div className="bg-red-950 border border-red-600 rounded-xl p-4 mb-4">
-          <h3 className="text-red-400 font-bold mb-3">⚠️ TAMPER CHALLENGE — Block #{tamperChallenge.blockIndex}</h3>
-          <p className="text-slate-300 text-sm mb-3">
-            One block has an <span className="text-red-400 font-bold">invalid transaction</span> (e.g. negative balance).
-            Pick the valid one to keep mining. Wrong answer = 10s lockout.
+        <div className="bg-red-950/70 border border-red-600/80 rounded-xl p-4 mb-4">
+          <h3 className="text-red-300 font-semibold mb-2">Tamper Challenge — Block #{tamperChallenge.blockIndex}</h3>
+          <p className="text-zinc-300 text-sm mb-3">
+            One block contains an <span className="text-red-300 font-semibold">invalid transaction</span>.
+            Select the valid block to continue mining. Wrong choice applies a 10s cooldown.
           </p>
           <div className="grid grid-cols-2 gap-3">
             {[
@@ -430,10 +437,10 @@ export default function MiningView({
               <button
                 key={isA ? 'a' : 'b'}
                 onClick={() => handleTamper(isA)}
-                className="bg-slate-900 border border-slate-600 hover:border-amber-500 rounded-lg p-3 text-left transition-colors"
+                className="bg-zinc-900 border border-zinc-700 hover:border-amber-500 rounded-lg p-3 text-left transition-colors"
               >
-                <div className="text-amber-400 font-bold mb-2">Block {isA ? 'A' : 'B'}</div>
-                <pre className="text-xs text-slate-300 overflow-auto max-h-24">
+                <div className="text-amber-400 font-semibold mb-2">Block {isA ? 'A' : 'B'}</div>
+                <pre className="text-xs text-zinc-300 overflow-auto max-h-24">
                   {JSON.stringify(blk.transactions, null, 2)}
                 </pre>
               </button>
@@ -445,16 +452,16 @@ export default function MiningView({
       {statusMsg && (
         <div
           className={`rounded-lg border px-3.5 py-2.5 mb-3 text-sm flex items-center justify-between gap-3 ${
-            statusMsg.startsWith('⛔')
-              ? 'bg-red-950/80 border-red-500/80 text-red-200'
-              : 'bg-slate-800 border-slate-600 text-slate-200'
+            statusMsg.isError
+              ? 'bg-red-950/75 border-red-500/70 text-red-200'
+              : 'bg-zinc-900 border-zinc-700 text-zinc-200'
           }`}
         >
-          <span>{statusMsg}</span>
+          <span>{statusMsg.text}</span>
           <button
             type="button"
-            onClick={() => setStatusMsg('')}
-            className="text-xs opacity-70 hover:opacity-100 px-1.5 py-0.5 rounded border border-current"
+            onClick={() => setStatusMsg(null)}
+            className="text-xs opacity-75 hover:opacity-100 px-2 py-0.5 rounded border border-current"
           >
             Dismiss
           </button>
@@ -462,21 +469,21 @@ export default function MiningView({
       )}
 
       {locked && (
-        <div className="bg-red-900 border border-red-500 text-red-300 text-center py-2 rounded-lg mb-4 font-bold">
-          🔒 LOCKED — {lockTimer}s remaining
+        <div className="bg-red-950/90 border border-red-500/80 text-red-200 text-center py-2 rounded-lg mb-4 font-mono text-sm font-semibold">
+          Mining Cooldown — {lockTimer}s remaining
         </div>
       )}
 
       {/* Mempool Transaction Picker Panel */}
-      <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 mb-4">
+      <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-4 mb-4">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
-            <h3 className="text-amber-400 font-bold">📦 Mempool — Pack Up to 4 Transactions</h3>
-            <p className="text-slate-400 text-xs">
+            <h3 className="text-zinc-100 font-semibold">Mempool — Pack Up to 4 Transactions</h3>
+            <p className="text-zinc-400 text-xs mt-0.5">
               Cross-check signatures, Confirmed Ledger balances, Input − Output fees, and UTXO IDs before packing.
             </p>
           </div>
-          <span className="text-xs font-mono bg-slate-800 border border-slate-600 text-slate-200 px-2.5 py-1 rounded">
+          <span className="text-xs font-mono bg-zinc-950 border border-zinc-700 text-zinc-200 px-2.5 py-1 rounded">
             Selected: {selectedTxs.length} / 4
           </span>
         </div>
@@ -560,16 +567,16 @@ export default function MiningView({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Block Inspector */}
-        <div className="bg-slate-900 border border-slate-700 rounded-xl p-4">
-          <h3 className="text-emerald-400 font-bold mb-3">Candidate Block Header #{blockHeaderPreview?.index ?? '?'}</h3>
-          <pre className="text-xs text-slate-300 bg-slate-950 rounded p-3 overflow-auto max-h-40">
+        <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-4">
+          <h3 className="text-zinc-100 font-semibold mb-3">Candidate Block Header #{blockHeaderPreview?.index ?? '?'}</h3>
+          <pre className="text-xs text-zinc-300 bg-zinc-950 border border-zinc-800/80 rounded-lg p-3 overflow-auto max-h-40">
             {JSON.stringify(blockHeaderPreview, null, 2)}
           </pre>
           <div className="mt-3">
-            <div className="text-slate-400 text-xs mb-1">Nonce</div>
+            <div className="text-zinc-400 text-xs mb-1">Nonce</div>
             <input
               type="number"
-              className="w-full bg-slate-800 border border-slate-600 rounded px-3 py-2 text-slate-100 focus:outline-none focus:border-emerald-500"
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 font-mono text-sm text-zinc-100 focus:outline-none focus:border-emerald-500"
               value={nonce}
               min={0}
               max={MAX_NONCE}
@@ -580,13 +587,13 @@ export default function MiningView({
               }}
             />
           </div>
-          <div className="mt-3 bg-slate-950 rounded p-2">
-            <div className="text-slate-500 text-xs mb-1">Hash Output:</div>
+          <div className="mt-3 bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+            <div className="text-zinc-500 text-xs mb-1">Hash Output:</div>
             <div className={`font-mono text-xs break-all ${hashColor}`}>{currentHash || '—'}</div>
             {matchedTier > 0 && (
-              <div className="mt-1 text-xs">
-                <span className="text-emerald-400 font-bold">✓ Tier {matchedTier} match</span>
-                <span className="text-slate-500 ml-2">
+              <div className="mt-1.5 text-xs">
+                <span className="text-emerald-400 font-semibold">Tier {matchedTier} match</span>
+                <span className="text-zinc-500 ml-2 font-mono">
                   +{(TIER_CONFIG[matchedTier].reward * halvingMultiplier).toFixed(4).replace(/\.?0+$/, '')} subsidy
                   {selectedFees !== 0 ? ` + ${selectedFees} fees` : ''}
                 </span>
@@ -597,31 +604,31 @@ export default function MiningView({
             <button
               onClick={submitCurrent}
               disabled={locked}
-              className="mt-3 w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold py-2 rounded transition-colors animate-pulse"
+              className="mt-3 w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-zinc-950 font-semibold py-2.5 rounded-lg transition-colors text-sm"
             >
-              ⚡ VALID HASH — Submit Block!
+              Valid Hash — Submit Block
             </button>
           )}
-          <div className="text-slate-500 text-xs mt-2">
+          <div className="text-zinc-500 text-xs mt-2">
             Target: starts with <span className="text-amber-400 font-mono">{myPrefixRef.current}</span>
-            <span className="text-slate-600 ml-2">(~1 in {Math.pow(16, myPrefixRef.current.length)} attempts)</span>
+            <span className="text-zinc-600 ml-2">(~1 in {Math.pow(16, myPrefixRef.current.length)} attempts)</span>
           </div>
         </div>
 
         {/* Controls */}
         <div className="flex flex-col gap-3">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4">
-            <h3 className="text-slate-300 font-bold mb-2">Mining Controls</h3>
-            <div className="mb-3 rounded-lg bg-slate-950 border border-emerald-800/70 px-3 py-2 text-xs">
-              <span className="text-slate-400">Potential Reward: </span>
-              <span className="text-emerald-300 font-bold">
+          <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-4">
+            <h3 className="text-zinc-100 font-semibold mb-2">Mining Controls</h3>
+            <div className="mb-3 rounded-lg bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs">
+              <span className="text-zinc-400">Potential Reward: </span>
+              <span className="text-emerald-300 font-mono font-semibold">
                 {subsidy} (Subsidy) + {selectedFees} (Tx Fees) = {potentialReward} Coins
               </span>
             </div>
             <button
               onClick={stepNonce}
               disabled={locked || (!!tamperChallenge && !tamperDismissed)}
-              className="w-full bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white py-2 rounded mb-2 transition-colors"
+              className="w-full bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-100 font-medium text-sm py-2 rounded-lg mb-2 transition-colors"
             >
               Step Nonce (+1)
             </button>
@@ -629,22 +636,22 @@ export default function MiningView({
               <button
                 onClick={() => setMining(m => !m)}
                 disabled={locked}
-                className={`w-full py-2 rounded font-bold transition-colors ${mining ? 'bg-red-700 hover:bg-red-600' : 'bg-emerald-700 hover:bg-emerald-600'} disabled:opacity-40`}
+                className={`w-full py-2 rounded-lg font-semibold text-sm transition-colors ${mining ? 'bg-red-700 hover:bg-red-600 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-zinc-950'} disabled:opacity-40`}
               >
-                {mining ? '⏹ Stop Auto-Miner' : '▶ Start Auto-Miner'}
+                {mining ? 'Stop Auto-Miner' : 'Start Auto-Miner'}
               </button>
             )}
             {player.hashRateLevel > 1 && (
-              <div className="text-slate-400 text-xs mt-2 text-center">
+              <div className="text-zinc-400 text-xs font-mono mt-2 text-center">
                 Auto-miner: {HASH_RATES[player.hashRateLevel]} H/s (Level {player.hashRateLevel})
               </div>
             )}
           </div>
 
           {/* Upgrade Shop */}
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4">
-            <h3 className="text-amber-400 font-bold mb-1">⚡ Upgrade Shop</h3>
-            <p className="text-slate-500 text-xs mb-3">Spend coins to unlock automatic mining — your PC hashes for you while you watch.</p>
+          <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-4">
+            <h3 className="text-zinc-100 font-semibold mb-1">Hardware Upgrades</h3>
+            <p className="text-zinc-500 text-xs mb-3">Spend mined coins to automate hashing.</p>
             {[2, 3, 4].map(lvl => {
               const owned = player.hashRateLevel >= lvl;
               const canAfford = player.coinBalance >= UPGRADE_COSTS[lvl];
@@ -653,17 +660,17 @@ export default function MiningView({
                   key={lvl}
                   onClick={() => upgrade(lvl)}
                   disabled={owned || !canAfford}
-                  className="w-full mb-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-600 rounded px-3 py-2 text-left transition-colors"
+                  className="w-full mb-2 last:mb-0 bg-zinc-950 hover:bg-zinc-800/80 disabled:opacity-40 border border-zinc-800 rounded-lg px-3 py-2.5 text-left transition-colors"
                 >
                   <div className="flex justify-between items-center">
-                    <span className="text-amber-400 font-bold">Level {lvl} — {HASH_RATES[lvl]} H/s auto</span>
+                    <span className="text-amber-400 font-semibold text-sm">Level {lvl} — {HASH_RATES[lvl]} H/s</span>
                     {owned
-                      ? <span className="text-emerald-500 text-xs">✓ Active</span>
-                      : <span className="text-slate-400 text-xs">{UPGRADE_COSTS[lvl]} coins</span>
+                      ? <span className="text-emerald-400 font-mono text-xs">Active</span>
+                      : <span className="text-zinc-400 font-mono text-xs">{UPGRADE_COSTS[lvl]} coins</span>
                     }
                   </div>
-                  <div className="text-slate-500 text-xs mt-0.5">
-                    Tries {HASH_RATES[lvl]} nonces/sec automatically · harder target <span className="font-mono text-amber-300">{TIER_CONFIG[lvl].prefix}…</span> · {TIER_CONFIG[lvl].reward} coins/block
+                  <div className="text-zinc-500 text-xs mt-0.5">
+                    {HASH_RATES[lvl]} nonces/sec · target <span className="font-mono text-amber-300">{TIER_CONFIG[lvl].prefix}…</span> · {TIER_CONFIG[lvl].reward} coins/block
                   </div>
                   {!owned && !canAfford && (
                     <div className="text-red-400 text-xs mt-0.5">Need {UPGRADE_COSTS[lvl] - Math.floor(player.coinBalance)} more coins</div>
