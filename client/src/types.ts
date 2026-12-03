@@ -1,5 +1,17 @@
 export type GamePhase = 'LOBBY' | 'MINING' | 'TRANSITION' | 'TRADING' | 'ENDED';
 
+export interface MempoolTx {
+  id: string;
+  utxoId: string;
+  sender: string;
+  recipient: string;
+  signedBy: string;
+  signatureHex: string;
+  inputAmount: number;
+  outputAmount: number;
+  fee: number;
+}
+
 export interface Player {
   username: string;
   coinBalance: number;
@@ -7,6 +19,7 @@ export interface Player {
   hashRateLevel: number;
   blocksMined: number;
   bestSellPrice: number;
+  totalFeesEarned: number;
   trades: TradeRecord[];
 }
 
@@ -14,10 +27,13 @@ export interface Block {
   index: number;
   timestamp: number;
   previousHash: string;
-  transactions: Record<string, number>;
+  merkleRoot: string;
+  transactions: MempoolTx[];
   nonce: number;
   hash: string;
   miner: string;
+  subsidy: number;
+  totalFees: number;
   reward: number;
 }
 
@@ -51,4 +67,5 @@ export interface LeaderboardEntry {
   coinBalance: number;
   blocksMined: number;
   bestSellPrice: number;
+  totalFeesEarned: number;
 }

@@ -1,7 +1,6 @@
 import crypto from 'crypto';
-import { Block, TamperChallenge } from './types';
+import { Block, MempoolTx, TamperChallenge } from './types';
 
-// Per-level mining tiers — easier targets for lower levels, bigger rewards for harder ones
 export const TIER_CONFIG: Record<number, { prefix: string; reward: number }> = {
   1: { prefix: '0',    reward: 5  },
   2: { prefix: '00',   reward: 15 },
@@ -17,74 +16,219 @@ export function sha256(data: string): string {
   return crypto.createHash('sha256').update(data).digest('hex');
 }
 
-export function hashBlock(block: Partial<Block>): string {
-  const payload = JSON.stringify({
-    index: block.index,
-    previousHash: block.previousHash,
-    transactions: block.transactions,
-    nonce: block.nonce,
-  });
-  return sha256(payload);
+export function computeMerkleRoot(txs: MempoolTx[]): string {
+  if (txs.length === 0) return sha256('EMPTY_BLOCK');
+  let level = txs.map(tx => sha256(JSON.stringify(tx)));
+  while (level.length > 1) {
+    if (level.length % 2 === 1) {
+      level.push(level[level.length - 1]);
+    }
+    const next: string[] = [];
+    for (let i = 0; i < level.length; i += 2) {
+      next.push(sha256(level[i] + level[i + 1]));
+    }
+    level = next;
+  }
+  return level[0];
 }
 
-export function verifyBlock(block: Partial<Block>, difficultyPrefix: string): boolean {
-  const hash = hashBlock(block);
-  return hash.startsWith(difficultyPrefix) && hash === block.hash;
-}
-
-export function verifyBlockForLevel(block: Partial<Block>, level: number): boolean {
-  const { prefix } = tierForLevel(level);
-  return verifyBlock(block, prefix);
+export function hashBlock(block: { index: number; previousHash: string; merkleRoot: string; nonce: number }): string {
+  return sha256(JSON.stringify({ index: block.index, previousHash: block.previousHash, merkleRoot: block.merkleRoot, nonce: block.nonce }));
 }
 
 export function createGenesisBlock(): Block {
+  const merkleRoot = sha256('EMPTY_BLOCK');
   const block: Block = {
-    index: 0,
-    timestamp: Date.now(),
+    index: 0, timestamp: Date.now(),
     previousHash: '0000000000000000000000000000000000000000000000000000000000000000',
-    transactions: { Genesis: 0 },
-    nonce: 0,
-    hash: '',
-    miner: 'system',
-    reward: 0,
+    merkleRoot, transactions: [], nonce: 0, hash: '', miner: 'system',
+    subsidy: 0, totalFees: 0, reward: 0,
   };
   block.hash = hashBlock(block);
   return block;
 }
 
-const NAMES = ['Alice', 'Bob', 'Charlie', 'Dave', 'Eve', 'Frank'];
+// ── Mempool & Confirmed Ledger ──────────────────────────────────────────────
+const LEDGER_NAMES = ['Rahul', 'Alice', 'Dev', 'Maya'];
+const NAMES = ['Alice', 'Bob', 'Charlie', 'Dave', 'Eve', 'Frank', 'Grace', 'Hank'];
 
+type TrapType = 'INSUFFICIENT_FUNDS' | 'SIGNATURE_MISMATCH' | 'DOUBLE_SPEND' | 'NEGATIVE_FEE';
+const TRAP_TYPES: TrapType[] = ['INSUFFICIENT_FUNDS', 'SIGNATURE_MISMATCH', 'DOUBLE_SPEND', 'NEGATIVE_FEE'];
+let trapCursor = Math.floor(Math.random() * TRAP_TYPES.length);
+
+function randInt(min: number, max: number): number {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+function makeSigHex(seed: string): string {
+  const h = sha256(seed);
+  return `0x${h.slice(0, 4)}...${h.slice(-2)}`;
+}
+
+function pickRecipient(sender: string, pool: string[]): string {
+  const others = pool.filter(n => n !== sender);
+  return others[Math.floor(Math.random() * others.length)];
+}
+
+export interface MempoolRound {
+  ledger: Record<string, number>;
+  mempool: MempoolTx[];
+  defaultSelectedTxIds: string[];
+}
+
+export function generateMempoolRound(): MempoolRound {
+  const now = Date.now();
+  const baseUtxo = randInt(100, 880);
+  const shuffledChars = [...LEDGER_NAMES].sort(() => Math.random() - 0.5);
+  const lowChar = shuffledChars[0];
+  const highChars = shuffledChars.slice(1);
+
+  const lowBalance = randInt(12, 18);
+  const ledger: Record<string, number> = {
+    [lowChar]: lowBalance,
+    [highChars[0]]: randInt(30, 45),
+    [highChars[1]]: randInt(40, 55),
+    [highChars[2]]: randInt(45, 65),
+  };
+
+  const makeValidTx = (
+    idx: number,
+    sender: string,
+    fee: number,
+    utxoNum: number,
+    maxAllowedInput?: number,
+  ): MempoolTx => {
+    const maxInput = Math.min(ledger[sender], maxAllowedInput ?? ledger[sender]);
+    const minInput = Math.min(maxInput, fee + 4);
+    const inputAmount = randInt(minInput, maxInput);
+    const outputAmount = inputAmount - fee;
+    const recipient = pickRecipient(sender, LEDGER_NAMES);
+    return {
+      id: `tx-${now}-${idx}`,
+      utxoId: `UTXO #${utxoNum}`,
+      sender,
+      recipient,
+      signedBy: sender,
+      signatureHex: makeSigHex(`${now}-${idx}-${sender}-${utxoNum}`),
+      inputAmount,
+      outputAmount,
+      fee,
+    };
+  };
+
+  // 5 Valid transactions across the 4 characters
+  const halfCap = Math.floor(ledger[highChars[0]] / 2);
+  const cardA = makeValidTx(0, highChars[0], randInt(2, 4), baseUtxo, halfCap);       // Modest fee (+2..+4)
+  const cardB = makeValidTx(1, highChars[1], randInt(6, 9), baseUtxo + 1);   // High fee (+6..+9) — UTXO anchor for double-spend
+  const cardC = makeValidTx(2, highChars[2], randInt(4, 6), baseUtxo + 2);   // Medium fee (+4..+6)
+  const cardE = makeValidTx(3, lowChar, Math.min(lowBalance - 2, randInt(3, 5)), baseUtxo + 3); // Modest/medium fee (+3..+5)
+  const cardF = makeValidTx(4, highChars[0], randInt(7, 9), baseUtxo + 4, halfCap);   // High fee (+7..+9)
+
+  // 1 Subtle Trap Card (high temptation fee +10..+14, rotating types)
+  const trapType = TRAP_TYPES[trapCursor % TRAP_TYPES.length];
+  trapCursor += 1;
+
+  let cardD: MempoolTx;
+  const trapFee = randInt(10, 14);
+  const trapUtxo = `UTXO #${baseUtxo + 5}`;
+
+  if (trapType === 'INSUFFICIENT_FUNDS') {
+    const inputAmount = lowBalance + randInt(7, 14);
+    const outputAmount = inputAmount - trapFee;
+    cardD = {
+      id: `tx-${now}-trap`,
+      utxoId: trapUtxo,
+      sender: lowChar,
+      recipient: pickRecipient(lowChar, LEDGER_NAMES),
+      signedBy: lowChar,
+      signatureHex: makeSigHex(`${now}-trap-${lowChar}`),
+      inputAmount,
+      outputAmount,
+      fee: trapFee,
+    };
+  } else if (trapType === 'SIGNATURE_MISMATCH') {
+    const sender = highChars[2];
+    const signer = pickRecipient(sender, LEDGER_NAMES);
+    const inputAmount = randInt(trapFee + 5, ledger[sender]);
+    cardD = {
+      id: `tx-${now}-trap`,
+      utxoId: trapUtxo,
+      sender,
+      recipient: pickRecipient(sender, LEDGER_NAMES),
+      signedBy: signer,
+      signatureHex: makeSigHex(`${now}-trap-sig-${signer}`),
+      inputAmount,
+      outputAmount: inputAmount - trapFee,
+      fee: trapFee,
+    };
+  } else if (trapType === 'DOUBLE_SPEND') {
+    const sender = cardB.sender;
+    const inputAmount = randInt(trapFee + 5, ledger[sender]);
+    cardD = {
+      id: `tx-${now}-trap`,
+      utxoId: cardB.utxoId, // Same UTXO as Card B!
+      sender,
+      recipient: pickRecipient(sender, LEDGER_NAMES),
+      signedBy: sender,
+      signatureHex: makeSigHex(`${now}-trap-ds-${sender}`),
+      inputAmount,
+      outputAmount: inputAmount - trapFee,
+      fee: trapFee,
+    };
+  } else {
+    // NEGATIVE_FEE
+    const sender = highChars[1];
+    const inputAmount = randInt(15, Math.min(28, ledger[sender]));
+    const extra = randInt(10, 14);
+    cardD = {
+      id: `tx-${now}-trap`,
+      utxoId: trapUtxo,
+      sender,
+      recipient: pickRecipient(sender, LEDGER_NAMES),
+      signedBy: sender,
+      signatureHex: makeSigHex(`${now}-trap-neg-${sender}`),
+      inputAmount,
+      outputAmount: inputAmount + extra,
+      fee: -extra,
+    };
+  }
+
+  const mempool = [cardA, cardB, cardC, cardD, cardE, cardF].sort(() => Math.random() - 0.5);
+  return {
+    ledger,
+    mempool,
+    defaultSelectedTxIds: [cardA.id, cardC.id],
+  };
+}
+
+export function generateMempool(): MempoolTx[] {
+  return generateMempoolRound().mempool;
+}
+
+// ── Tamper Challenge ──────────────────────────────────────────────────────────
 function randomTransactions(): Record<string, number> {
   const txs: Record<string, number> = {};
   const count = 2 + Math.floor(Math.random() * 3);
-  for (let i = 0; i < count; i++) {
-    txs[NAMES[i]] = Math.floor(Math.random() * 200) + 10;
-  }
-  return txs;
-}
-
-function tamperedTransactions(): Record<string, number> {
-  const txs = randomTransactions();
-  const keys = Object.keys(txs);
-  txs[keys[0]] = -(Math.floor(Math.random() * 50) + 5);
+  for (let i = 0; i < count; i++) txs[NAMES[i]] = Math.floor(Math.random() * 200) + 10;
   return txs;
 }
 
 export function buildTamperChallenge(nextIndex: number, previousHash: string): TamperChallenge {
   const validTxs = randomTransactions();
-  const tamperedTxs = tamperedTransactions();
+  const tamperedTxs = { ...randomTransactions() };
+  const keys = Object.keys(tamperedTxs);
+  tamperedTxs[keys[0]] = -(Math.floor(Math.random() * 50) + 5);
   const validIsA = Math.random() > 0.5;
-
-  const base = { index: nextIndex, previousHash, nonce: 0 };
+  const base = { index: nextIndex, previousHash, merkleRoot: sha256('EMPTY_BLOCK'), nonce: 0 };
   return {
     blockIndex: nextIndex,
-    validBlock: { ...base, transactions: validTxs },
-    tamperedBlock: { ...base, transactions: tamperedTxs },
+    validBlock: { ...base, transactions: validTxs as any },
+    tamperedBlock: { ...base, transactions: tamperedTxs as any },
     validIsA,
   };
 }
 
-// Auto-difficulty: track last 5 block timestamps
+// ── Auto-difficulty ───────────────────────────────────────────────────────────
 const recentBlockTimes: number[] = [];
 
 export function recordBlockTime(ts: number): void {
@@ -95,9 +239,8 @@ export function recordBlockTime(ts: number): void {
 export function suggestDifficulty(current: string): string {
   if (recentBlockTimes.length < 6) return current;
   const intervals: number[] = [];
-  for (let i = 1; i < recentBlockTimes.length; i++) {
+  for (let i = 1; i < recentBlockTimes.length; i++)
     intervals.push((recentBlockTimes[i] - recentBlockTimes[i - 1]) / 1000);
-  }
   const avg = intervals.reduce((a, b) => a + b, 0) / intervals.length;
   if (avg < 15 && current.length < 4) return current + '0';
   if (avg > 45 && current.length > 1) return current.slice(0, -1);

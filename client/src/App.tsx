@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { GamePhase, Player, Block, Candle, TamperChallenge, LeaderboardEntry } from './types';
+import { GamePhase, Player, Block, Candle, TamperChallenge, LeaderboardEntry, MempoolTx } from './types';
 import LobbyView from './components/LobbyView';
 import MiningView from './components/MiningView';
 import TransitionView from './components/TransitionView';
@@ -17,6 +17,7 @@ const DEFAULT_PLAYER: Player = {
   hashRateLevel: 1,
   blocksMined: 0,
   bestSellPrice: 0,
+  totalFeesEarned: 0,
   trades: [],
 };
 
@@ -36,6 +37,9 @@ export default function App() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [playerCount, setPlayerCount] = useState(0);
   const [recentBlocks, setRecentBlocks] = useState<Block[]>([]);
+  const [mempool, setMempool] = useState<MempoolTx[]>([]);
+  const [ledger, setLedger] = useState<Record<string, number>>({});
+  const [defaultSelectedTxIds, setDefaultSelectedTxIds] = useState<string[]>([]);
 
   const isAdmin = window.location.pathname === '/admin';
 
@@ -48,7 +52,8 @@ export default function App() {
     socket.on('game_state', (state: {
       phase: GamePhase; difficultyPrefix: string; currentBlockReward: number;
       blockHeight: number; latestBlock: Block; candleIndex: number; candles: Candle[];
-      pendingTamperChallenge: TamperChallenge | null; recentBlocks: Block[];
+      pendingTamperChallenge: TamperChallenge | null; recentBlocks: Block[]; mempool?: MempoolTx[];
+      ledger?: Record<string, number>; defaultSelectedTxIds?: string[];
     }) => {
       setPhase(state.phase);
       setDifficultyPrefix(state.difficultyPrefix);
@@ -57,6 +62,9 @@ export default function App() {
       setCandles(state.candles ?? []);
       setTamperChallenge(state.pendingTamperChallenge);
       setRecentBlocks(state.recentBlocks ?? [state.latestBlock]);
+      setMempool(state.mempool ?? []);
+      setLedger(state.ledger ?? {});
+      setDefaultSelectedTxIds(state.defaultSelectedTxIds ?? []);
     });
 
     socket.on('player_state', (p: Player) => {
@@ -68,6 +76,21 @@ export default function App() {
     socket.on('player_count', (n: number) => setPlayerCount(n));
     socket.on('leaderboard', (lb: LeaderboardEntry[]) => setLeaderboard(lb));
     socket.on('final_leaderboard', (lb: LeaderboardEntry[]) => { setLeaderboard(lb); setPhase('ENDED'); });
+
+    socket.on('mempool_update', ({ mempool: m, ledger: l, defaultSelectedTxIds: d }: {
+      mempool: MempoolTx[]; ledger?: Record<string, number>; defaultSelectedTxIds?: string[];
+    }) => {
+      setMempool(m);
+      if (l) setLedger(l);
+      if (d) setDefaultSelectedTxIds(d);
+    });
+    socket.on('new_block_round', ({ mempool: m, ledger: l, defaultSelectedTxIds: d }: {
+      mempool: MempoolTx[]; ledger?: Record<string, number>; defaultSelectedTxIds?: string[];
+    }) => {
+      setMempool(m);
+      if (l) setLedger(l);
+      if (d) setDefaultSelectedTxIds(d);
+    });
 
     socket.on('new_block', ({ block, difficultyPrefix: dp, currentBlockReward: cr }: {
       block: Block; difficultyPrefix: string; currentBlockReward: number;
@@ -149,6 +172,9 @@ export default function App() {
         orphanAlert={orphanAlert}
         phase={phase}
         recentBlocks={recentBlocks}
+        mempool={mempool}
+        ledger={ledger}
+        defaultSelectedTxIds={defaultSelectedTxIds}
       />
     );
   }

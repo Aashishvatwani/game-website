@@ -1,5 +1,17 @@
 export type GamePhase = 'LOBBY' | 'MINING' | 'TRANSITION' | 'TRADING' | 'ENDED';
 
+export interface MempoolTx {
+  id: string;
+  utxoId: string;
+  sender: string;
+  recipient: string;
+  signedBy: string;
+  signatureHex: string;
+  inputAmount: number;
+  outputAmount: number;
+  fee: number;
+}
+
 export interface Player {
   id: string;
   username: string;
@@ -8,6 +20,7 @@ export interface Player {
   hashRateLevel: number;
   blocksMined: number;
   bestSellPrice: number;
+  totalFeesEarned: number;
   trades: TradeRecord[];
 }
 
@@ -15,11 +28,13 @@ export interface Block {
   index: number;
   timestamp: number;
   previousHash: string;
-  transactions: Record<string, number>;
-  isTampered?: boolean;
+  merkleRoot: string;
+  transactions: MempoolTx[];
   nonce: number;
   hash: string;
   miner: string;
+  subsidy: number;
+  totalFees: number;
   reward: number;
 }
 
@@ -50,13 +65,16 @@ export interface GameState {
   candleIndex: number;
   candles: Candle[];
   pendingTamperChallenge: TamperChallenge | null;
+  currentMempool: MempoolTx[];
+  currentLedger: Record<string, number>;
+  defaultSelectedTxIds: string[];
 }
 
 export interface TamperChallenge {
   blockIndex: number;
   validBlock: Partial<Block>;
   tamperedBlock: Partial<Block>;
-  validIsA: boolean; // true = Block A is valid, false = Block B is valid
+  validIsA: boolean;
 }
 
 export interface LeaderboardEntry {
@@ -65,4 +83,5 @@ export interface LeaderboardEntry {
   coinBalance: number;
   blocksMined: number;
   bestSellPrice: number;
+  totalFeesEarned: number;
 }

@@ -16,7 +16,9 @@ export default function TradingView({ socket, player, candles }: Props) {
   const volumeSeries = useRef<ISeriesApi<'Histogram'> | null>(null);
 
   const currentPrice = candles.length > 0 ? candles[candles.length - 1].close : 0;
-  const portfolioValue = player.usdBalance + player.coinBalance * currentPrice;
+  const safeCoinBalance = Number.isFinite(player.coinBalance) ? player.coinBalance : 0;
+  const safeUsdBalance = Number.isFinite(player.usdBalance) ? player.usdBalance : 0;
+  const portfolioValue = safeUsdBalance + safeCoinBalance * currentPrice;
 
   // Init chart
   useEffect(() => {
@@ -51,7 +53,7 @@ export default function TradingView({ socket, player, candles }: Props) {
     return () => { ro.disconnect(); chart.remove(); };
   }, []);
 
-  // Update candles
+  // Update candles & markers together so markers always match current candles and stay sorted ascending
   useEffect(() => {
     if (!candleSeries.current || !volumeSeries.current) return;
     const cdData: CandlestickData[] = candles.map(c => ({
@@ -64,35 +66,50 @@ export default function TradingView({ socket, player, candles }: Props) {
     }));
     candleSeries.current.setData(cdData);
     volumeSeries.current.setData(volData);
-    updateMarkers(player.trades);
-  }, [candles]);
 
-  const updateMarkers = (trades: TradeRecord[]) => {
-    if (!candleSeries.current || candles.length === 0) return;
-    const markers: SeriesMarker<Time>[] = trades.map(t => ({
-      time: (candles.find(c => c.time >= Math.floor(t.time / 1000))?.time ?? candles[0].time) as Time,
-      position: t.type === 'BUY' ? 'belowBar' : 'aboveBar',
-      color: t.type === 'BUY' ? '#10b981' : '#ef4444',
-      shape: t.type === 'BUY' ? 'arrowUp' : 'arrowDown',
-      text: `${t.type} $${t.price.toFixed(2)}`,
-    }));
+    if (candles.length === 0) {
+      candleSeries.current.setMarkers([]);
+      return;
+    }
+
+    const trades = Array.isArray(player.trades) ? player.trades : [];
+    const markers: SeriesMarker<Time>[] = trades
+      .filter(t => Number.isFinite(t.time) && Number.isFinite(t.price))
+      .map((t): SeriesMarker<Time> => {
+        const tSec = Math.floor(t.time / 1000);
+        // Pin to the latest candle active at or before trade time (falling back to first candle if earlier)
+        let matchedTime = candles[0].time;
+        for (let i = candles.length - 1; i >= 0; i--) {
+          if (candles[i].time <= tSec) {
+            matchedTime = candles[i].time;
+            break;
+          }
+        }
+        return {
+          time: matchedTime as Time,
+          position: t.type === 'BUY' ? 'belowBar' : 'aboveBar',
+          color: t.type === 'BUY' ? '#10b981' : '#ef4444',
+          shape: t.type === 'BUY' ? 'arrowUp' : 'arrowDown',
+          text: `${t.type} $${t.price.toFixed(2)}`,
+        };
+      })
+      .sort((a, b) => Number(a.time) - Number(b.time));
+
     candleSeries.current.setMarkers(markers);
-  };
-
-  useEffect(() => { updateMarkers(player.trades); }, [player.trades]);
+  }, [candles, player.trades]);
 
   const [tradeInput, setTradeInput] = useState('');
 
-  const maxBuyCoins = currentPrice > 0 ? player.usdBalance / currentPrice : 0;
+  const maxBuyCoins = currentPrice > 0 ? Math.floor((safeUsdBalance / currentPrice) * 10000) / 10000 : 0;
 
   const executeSell = (coins: number) => {
-    if (coins <= 0 || currentPrice <= 0) return;
+    if (!Number.isFinite(coins) || coins <= 0 || currentPrice <= 0) return;
     socket.emit('trade', { type: 'SELL', coins });
     setTradeInput('');
   };
 
   const executeBuy = (coins: number) => {
-    if (coins <= 0 || currentPrice <= 0) return;
+    if (!Number.isFinite(coins) || coins <= 0 || currentPrice <= 0) return;
     socket.emit('trade', { type: 'BUY', coins });
     setTradeInput('');
   };
@@ -107,11 +124,11 @@ export default function TradingView({ socket, player, candles }: Props) {
         </div>
         <div className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-center">
           <div className="text-slate-400 text-xs">COINS HELD</div>
-          <div className="text-amber-400 font-bold text-lg">{player.coinBalance.toFixed(4)}</div>
+          <div className="text-amber-400 font-bold text-lg">{safeCoinBalance.toFixed(4)}</div>
         </div>
         <div className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-center">
           <div className="text-slate-400 text-xs">REALIZED USD</div>
-          <div className="text-emerald-400 font-bold text-lg">${player.usdBalance.toFixed(2)}</div>
+          <div className="text-emerald-400 font-bold text-lg">${safeUsdBalance.toFixed(2)}</div>
         </div>
         <div className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-center">
           <div className="text-slate-400 text-xs">PORTFOLIO</div>
@@ -147,7 +164,7 @@ export default function TradingView({ socket, player, candles }: Props) {
         {/* Quick-fill buttons */}
         <div className="flex gap-2 mb-3">
           {[0.25, 0.5, 0.75, 1].map(f => (
-            <button key={f} onClick={() => setTradeInput((player.coinBalance * f).toFixed(4))}
+            <button key={f} onClick={() => setTradeInput((safeCoinBalance * f).toFixed(4))}
               className="flex-1 text-xs bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 py-1 rounded transition-colors">
               {f * 100}%
             </button>
@@ -161,15 +178,15 @@ export default function TradingView({ socket, player, candles }: Props) {
         {/* Buy / Sell */}
         <div className="grid grid-cols-2 gap-3">
           <button
-            onClick={() => executeSell(parseFloat(tradeInput) || player.coinBalance)}
-            disabled={player.coinBalance <= 0 || currentPrice <= 0}
+            onClick={() => executeSell(parseFloat(tradeInput) || safeCoinBalance)}
+            disabled={safeCoinBalance <= 0 || currentPrice <= 0}
             className="bg-red-800 hover:bg-red-700 disabled:opacity-40 border border-red-600 text-red-200 font-bold py-3 rounded-lg transition-colors"
           >
             Sell {tradeInput ? `${tradeInput} coins` : 'All'}
           </button>
           <button
             onClick={() => executeBuy(parseFloat(tradeInput) || maxBuyCoins)}
-            disabled={player.usdBalance <= 0 || currentPrice <= 0}
+            disabled={safeUsdBalance <= 0 || maxBuyCoins <= 0 || currentPrice <= 0}
             className="bg-emerald-800 hover:bg-emerald-700 disabled:opacity-40 border border-emerald-600 text-emerald-200 font-bold py-3 rounded-lg transition-colors"
           >
             Buy {tradeInput ? `${tradeInput} coins` : 'Max'}
@@ -178,15 +195,15 @@ export default function TradingView({ socket, player, candles }: Props) {
       </div>
 
       {/* Recent Trades */}
-      {player.trades.length > 0 && (
+      {(player.trades?.length ?? 0) > 0 && (
         <div className="mt-4 bg-slate-900 border border-slate-700 rounded-xl p-4">
           <h3 className="text-slate-400 text-sm font-bold mb-2">Recent Trades</h3>
           <div className="space-y-1 max-h-32 overflow-y-auto">
-            {[...player.trades].reverse().slice(0, 10).map((t, i) => (
+            {[...(player.trades ?? [])].reverse().slice(0, 10).map((t, i) => (
               <div key={i} className="flex justify-between text-xs">
                 <span className={t.type === 'BUY' ? 'text-emerald-400' : 'text-red-400'}>{t.type}</span>
-                <span className="text-slate-300">{t.coins.toFixed(4)} coins @ ${t.price.toFixed(2)}</span>
-                <span className="text-slate-400">${t.usd.toFixed(2)}</span>
+                <span className="text-slate-300">{(t.coins ?? 0).toFixed(4)} coins @ ${(t.price ?? 0).toFixed(2)}</span>
+                <span className="text-slate-400">${(t.usd ?? 0).toFixed(2)}</span>
               </div>
             ))}
           </div>
