@@ -3,7 +3,7 @@ import SpotlightCard from './reactbits/SpotlightCard';
 
 export default function TransitionView() {
   return (
-    <div className="min-h-screen bg-zinc-950 flex flex-col items-center justify-center p-6 gap-8">
+    <div className="min-h-screen bg-zinc-950 flex flex-col items-center justify-center p-6 pt-16 sm:pt-6 gap-8">
       <div className="text-center flex flex-col items-center gap-3">
         <span className="text-[11px] font-mono uppercase tracking-widest text-amber-400/90 px-2.5 py-1 rounded border border-amber-500/30 bg-amber-950/20">
           Phase Transition

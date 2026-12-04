@@ -115,7 +115,7 @@ export default function TradingView({ socket, player, candles }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 p-4 max-w-6xl mx-auto">
+    <div className="min-h-screen bg-zinc-950 p-4 pt-16 2xl:pt-4 max-w-6xl mx-auto">
       {/* HUD */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
         <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 text-center">

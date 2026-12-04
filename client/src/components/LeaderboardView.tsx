@@ -15,7 +15,7 @@ export default function LeaderboardView({ leaderboard, myUsername }: Props) {
   const topFeeCollector = [...leaderboard].sort((a, b) => (b.totalFeesEarned ?? 0) - (a.totalFeesEarned ?? 0))[0];
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex flex-col items-center p-6 gap-7">
+    <div className="min-h-screen bg-zinc-950 flex flex-col items-center p-6 pt-16 sm:pt-6 gap-7">
       <div className="text-center flex flex-col items-center gap-2 mt-2">
         <span className="text-[11px] font-mono uppercase tracking-widest text-zinc-500">
           Session Complete

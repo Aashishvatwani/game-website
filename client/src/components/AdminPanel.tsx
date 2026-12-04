@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
 
-const ADMIN_SECRET = import.meta.env.VITE_ADMIN_SECRET || 'admin123';
-
 interface Telemetry {
   phase: string;
   playerCount: number;
@@ -13,10 +11,10 @@ interface Telemetry {
   leaderboard: Array<{ username: string; usdBalance: number; blocksMined: number }>;
 }
 
-async function adminFetch(path: string, body?: object) {
+async function adminFetch(path: string, secret: string, body?: object) {
   return fetch(`/api/admin${path}`, {
     method: body ? 'POST' : 'GET',
-    headers: { 'Content-Type': 'application/json', 'x-admin-secret': ADMIN_SECRET },
+    headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
     body: body ? JSON.stringify(body) : undefined,
   });
 }
@@ -27,8 +25,9 @@ export default function AdminPanel() {
   const [secret, setSecret] = useState('');
 
   const fetchTelemetry = async () => {
-    const res = await adminFetch('/telemetry');
+    const res = await adminFetch('/telemetry', secret);
     if (res.ok) setTelemetry(await res.json());
+    else if (res.status === 401) setAuthed(false);
   };
 
   useEffect(() => {
@@ -36,13 +35,16 @@ export default function AdminPanel() {
     fetchTelemetry();
     const t = setInterval(fetchTelemetry, 3000);
     return () => clearInterval(t);
-  }, [authed]);
+  }, [authed, secret]);
 
   const tryAuth = async () => {
-    const res = await fetch('/api/admin/telemetry', {
-      headers: { 'x-admin-secret': secret },
-    });
-    if (res.ok) { setAuthed(true); } else { alert('Wrong secret'); }
+    const res = await adminFetch('/telemetry', secret);
+    if (res.ok) {
+      setTelemetry(await res.json());
+      setAuthed(true);
+    } else {
+      alert('Wrong secret');
+    }
   };
 
   if (!authed) {
@@ -66,12 +68,12 @@ export default function AdminPanel() {
     );
   }
 
-  const phase = (p: string) => adminFetch('/phase', { phase: p }).then(fetchTelemetry);
-  const halving = () => adminFetch('/halving', {}).then(fetchTelemetry);
-  const difficulty = (d: number) => adminFetch('/difficulty', { delta: d }).then(fetchTelemetry);
+  const phase = (p: string) => adminFetch('/phase', secret, { phase: p }).then(() => fetchTelemetry());
+  const halving = () => adminFetch('/halving', secret, {}).then(() => fetchTelemetry());
+  const difficulty = (d: number) => adminFetch('/difficulty', secret, { delta: d }).then(() => fetchTelemetry());
 
   return (
-    <div className="min-h-screen bg-zinc-950 p-6 max-w-4xl mx-auto">
+    <div className="min-h-screen bg-zinc-950 p-6 pt-16 xl:pt-6 max-w-4xl mx-auto">
       <h1 className="text-2xl font-bold text-zinc-100 mb-6 tracking-tight">Admin Dashboard</h1>
 
       {/* Telemetry */}

@@ -7,9 +7,10 @@ import SpotlightCard from './reactbits/SpotlightCard';
 interface Props {
   playerCount: number;
   onJoin: (username: string) => void;
+  error?: string | null;
 }
 
-export default function LobbyView({ playerCount, onJoin }: Props) {
+export default function LobbyView({ playerCount, onJoin, error }: Props) {
   const [username, setUsername] = useState('');
   const [sandboxInput, setSandboxInput] = useState('Hello, Bitcoin!');
   const [hash, setHash] = useState('');
@@ -21,12 +22,11 @@ export default function LobbyView({ playerCount, onJoin }: Props) {
   const handleJoin = () => {
     const name = username.trim();
     if (name.length < 2) return;
-    localStorage.setItem('hc_username', name);
     onJoin(name);
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col items-center justify-center p-6 overflow-hidden bg-zinc-950">
+    <div className="relative min-h-screen flex flex-col items-center justify-center p-6 pt-16 sm:pt-6 overflow-hidden bg-zinc-950">
       {/* Subtle ASCII shader backdrop */}
       <div className="fixed inset-0 pointer-events-none opacity-65">
         <GradientASCII
@@ -100,6 +100,9 @@ export default function LobbyView({ playerCount, onJoin }: Props) {
           >
             Join Game
           </button>
+          {error && (
+            <p className="mt-2.5 text-xs text-red-400 font-mono text-center">{error}</p>
+          )}
         </SpotlightCard>
 
         {/* Avalanche Sandbox */}

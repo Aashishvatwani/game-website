@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { Block, MempoolTx, TamperChallenge } from './types';
+import { Block, MempoolTx, ServerTamperChallenge } from './types';
 
 export const TIER_CONFIG: Record<number, { prefix: string; reward: number }> = {
   1: { prefix: '0',    reward: 5  },
@@ -76,6 +76,10 @@ export interface MempoolRound {
   defaultSelectedTxIds: string[];
 }
 
+function makeTxId(): string {
+  return `tx-${crypto.randomBytes(6).toString('hex')}`;
+}
+
 export function generateMempoolRound(): MempoolRound {
   const now = Date.now();
   const baseUtxo = randInt(100, 880);
@@ -104,7 +108,7 @@ export function generateMempoolRound(): MempoolRound {
     const outputAmount = inputAmount - fee;
     const recipient = pickRecipient(sender, LEDGER_NAMES);
     return {
-      id: `tx-${now}-${idx}`,
+      id: makeTxId(),
       utxoId: `UTXO #${utxoNum}`,
       sender,
       recipient,
@@ -136,7 +140,7 @@ export function generateMempoolRound(): MempoolRound {
     const inputAmount = lowBalance + randInt(7, 14);
     const outputAmount = inputAmount - trapFee;
     cardD = {
-      id: `tx-${now}-trap`,
+      id: makeTxId(),
       utxoId: trapUtxo,
       sender: lowChar,
       recipient: pickRecipient(lowChar, LEDGER_NAMES),
@@ -151,7 +155,7 @@ export function generateMempoolRound(): MempoolRound {
     const signer = pickRecipient(sender, LEDGER_NAMES);
     const inputAmount = randInt(trapFee + 5, ledger[sender]);
     cardD = {
-      id: `tx-${now}-trap`,
+      id: makeTxId(),
       utxoId: trapUtxo,
       sender,
       recipient: pickRecipient(sender, LEDGER_NAMES),
@@ -165,7 +169,7 @@ export function generateMempoolRound(): MempoolRound {
     const sender = cardB.sender;
     const inputAmount = randInt(trapFee + 5, ledger[sender]);
     cardD = {
-      id: `tx-${now}-trap`,
+      id: makeTxId(),
       utxoId: cardB.utxoId, // Same UTXO as Card B!
       sender,
       recipient: pickRecipient(sender, LEDGER_NAMES),
@@ -181,7 +185,7 @@ export function generateMempoolRound(): MempoolRound {
     const inputAmount = randInt(15, Math.min(28, ledger[sender]));
     const extra = randInt(10, 14);
     cardD = {
-      id: `tx-${now}-trap`,
+      id: makeTxId(),
       utxoId: trapUtxo,
       sender,
       recipient: pickRecipient(sender, LEDGER_NAMES),
@@ -213,17 +217,21 @@ function randomTransactions(): Record<string, number> {
   return txs;
 }
 
-export function buildTamperChallenge(nextIndex: number, previousHash: string): TamperChallenge {
+export function buildTamperChallenge(nextIndex: number, previousHash: string): ServerTamperChallenge {
   const validTxs = randomTransactions();
   const tamperedTxs = { ...randomTransactions() };
   const keys = Object.keys(tamperedTxs);
   tamperedTxs[keys[0]] = -(Math.floor(Math.random() * 50) + 5);
   const validIsA = Math.random() > 0.5;
   const base = { index: nextIndex, previousHash, merkleRoot: sha256('EMPTY_BLOCK'), nonce: 0 };
+  const validBlock = { ...base, transactions: validTxs };
+  const tamperedBlock = { ...base, transactions: tamperedTxs };
   return {
-    blockIndex: nextIndex,
-    validBlock: { ...base, transactions: validTxs as any },
-    tamperedBlock: { ...base, transactions: tamperedTxs as any },
+    challenge: {
+      blockIndex: nextIndex,
+      blockA: validIsA ? validBlock : tamperedBlock,
+      blockB: validIsA ? tamperedBlock : validBlock,
+    },
     validIsA,
   };
 }

@@ -70,10 +70,22 @@ export interface GameState {
   defaultSelectedTxIds: string[];
 }
 
+export interface TamperBlockCandidate {
+  index: number;
+  previousHash: string;
+  merkleRoot: string;
+  nonce: number;
+  transactions: Record<string, number>;
+}
+
 export interface TamperChallenge {
   blockIndex: number;
-  validBlock: Partial<Block>;
-  tamperedBlock: Partial<Block>;
+  blockA: TamperBlockCandidate;
+  blockB: TamperBlockCandidate;
+}
+
+export interface ServerTamperChallenge {
+  challenge: TamperChallenge;
   validIsA: boolean;
 }
 

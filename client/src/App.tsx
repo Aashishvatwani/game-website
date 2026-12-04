@@ -25,6 +25,7 @@ export default function App() {
   const socketRef = useRef<Socket | null>(null);
   const playerUsernameRef = useRef('');
   const [joined, setJoined] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
   const [phase, setPhase] = useState<GamePhase>('LOBBY');
   const [player, setPlayer] = useState<Player>(DEFAULT_PLAYER);
   const [latestBlock, setLatestBlock] = useState<Block | null>(null);
@@ -68,9 +69,22 @@ export default function App() {
     });
 
     socket.on('player_state', (p: Player) => {
-      console.log('[App] player_state coins:', p.coinBalance, 'blocks:', p.blocksMined);
       setPlayer(p);
       playerUsernameRef.current = p.username;
+    });
+    socket.on('session_established', ({ username, sessionToken }: { username: string; sessionToken: string }) => {
+      localStorage.setItem('hc_username', username);
+      localStorage.setItem('hc_session_token', sessionToken);
+      playerUsernameRef.current = username;
+      setJoinError(null);
+      setJoined(true);
+    });
+    socket.on('join_error', ({ message }: { message: string }) => {
+      localStorage.removeItem('hc_username');
+      localStorage.removeItem('hc_session_token');
+      playerUsernameRef.current = '';
+      setJoined(false);
+      setJoinError(message);
     });
     socket.on('phase_change', ({ phase: p }: { phase: GamePhase }) => setPhase(p));
     socket.on('player_count', (n: number) => setPlayerCount(n));
@@ -95,7 +109,6 @@ export default function App() {
     socket.on('new_block', ({ block, difficultyPrefix: dp, currentBlockReward: cr }: {
       block: Block; difficultyPrefix: string; currentBlockReward: number;
     }) => {
-      console.log('[App] new_block received:', block.index, block.hash?.slice(0,8), 'miner:', block.miner);
       setLatestBlock(block);
       setDifficultyPrefix(dp);
       setCurrentBlockReward(cr);
@@ -107,6 +120,8 @@ export default function App() {
     });
 
     socket.on('tamper_challenge', (challenge: TamperChallenge) => setTamperChallenge(challenge));
+    socket.on('tamper_cleared', () => setTamperChallenge(null));
+    socket.on('tamper_penalty', () => setTamperChallenge(null));
 
     socket.on('difficulty_changed', ({ difficultyPrefix: dp }: { difficultyPrefix: string }) => {
       setDifficultyPrefix(dp);
@@ -123,7 +138,8 @@ export default function App() {
     });
 
     const storedUsername = localStorage.getItem('hc_username');
-    if (storedUsername) {
+    const storedToken = localStorage.getItem('hc_session_token');
+    if (storedUsername && storedToken) {
       playerUsernameRef.current = storedUsername;
       setPlayer(p => ({ ...p, username: storedUsername }));
       setJoined(true);
@@ -133,7 +149,8 @@ export default function App() {
     // This is the ONLY place join is emitted — covers both initial connect and reconnects
     socket.on('connect', () => {
       const username = playerUsernameRef.current;
-      if (username) socket.emit('join', { username });
+      const sessionToken = localStorage.getItem('hc_session_token') || undefined;
+      if (username) socket.emit('join', { username, sessionToken });
     });
 
     return () => { socket.disconnect(); };
@@ -141,59 +158,80 @@ export default function App() {
 
   const handleJoin = (username: string) => {
     if (!socketRef.current) return;
+    setJoinError(null);
     playerUsernameRef.current = username;
-    localStorage.setItem('hc_username', username);
-    socketRef.current.emit('join', { username });
+    const sessionToken = localStorage.getItem('hc_session_token') || undefined;
+    socketRef.current.emit('join', { username, sessionToken });
     setPlayer(p => ({ ...p, username }));
-    setJoined(true);
   };
 
-  if (isAdmin) return <AdminPanel />;
+  const renderView = () => {
+    if (isAdmin) return <AdminPanel />;
 
-  if (!joined || phase === 'LOBBY') {
-    return (
-      <LobbyView
-        playerCount={playerCount}
-        onJoin={handleJoin}
-      />
-    );
-  }
+    if (!joined || phase === 'LOBBY') {
+      return (
+        <LobbyView
+          playerCount={playerCount}
+          onJoin={handleJoin}
+          error={joinError}
+        />
+      );
+    }
 
-  if (phase === 'MINING') {
-    return (
-      <MiningView
-        socket={socketRef.current!}
-        player={player}
-        latestBlock={latestBlock}
-        difficultyPrefix={difficultyPrefix}
-        currentBlockReward={currentBlockReward}
-        tamperChallenge={tamperChallenge}
-        halvingAlert={halvingAlert}
-        orphanAlert={orphanAlert}
-        phase={phase}
-        recentBlocks={recentBlocks}
-        mempool={mempool}
-        ledger={ledger}
-        defaultSelectedTxIds={defaultSelectedTxIds}
-      />
-    );
-  }
+    if (phase === 'MINING') {
+      return (
+        <MiningView
+          socket={socketRef.current!}
+          player={player}
+          latestBlock={latestBlock}
+          difficultyPrefix={difficultyPrefix}
+          currentBlockReward={currentBlockReward}
+          tamperChallenge={tamperChallenge}
+          halvingAlert={halvingAlert}
+          orphanAlert={orphanAlert}
+          phase={phase}
+          recentBlocks={recentBlocks}
+          mempool={mempool}
+          ledger={ledger}
+          defaultSelectedTxIds={defaultSelectedTxIds}
+        />
+      );
+    }
 
-  if (phase === 'TRANSITION') return <TransitionView />;
+    if (phase === 'TRANSITION') return <TransitionView />;
 
-  if (phase === 'TRADING') {
-    return (
-      <TradingView
-        socket={socketRef.current!}
-        player={player}
-        candles={candles}
-      />
-    );
-  }
+    if (phase === 'TRADING') {
+      return (
+        <TradingView
+          socket={socketRef.current!}
+          player={player}
+          candles={candles}
+        />
+      );
+    }
 
-  if (phase === 'ENDED') {
-    return <LeaderboardView leaderboard={leaderboard} myUsername={player.username} />;
-  }
+    if (phase === 'ENDED') {
+      return <LeaderboardView leaderboard={leaderboard} myUsername={player.username} />;
+    }
 
-  return null;
+    return null;
+  };
+
+  return (
+    <div className="relative min-h-screen">
+      <div className="absolute top-4 left-4 z-50 pointer-events-none select-none">
+        <div
+          className="w-11 h-11 rounded-full bg-zinc-100 p-1.5 ring-2 ring-emerald-500/40 shadow-lg shadow-black/50 flex items-center justify-center overflow-hidden"
+          title="Hash & Cash"
+        >
+          <img
+            src="/logo.png"
+            alt="Hash & Cash logo"
+            className="w-full h-full object-contain rounded-full"
+          />
+        </div>
+      </div>
+      {renderView()}
+    </div>
+  );
 }

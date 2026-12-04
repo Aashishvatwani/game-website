@@ -57,12 +57,8 @@ export default function MiningView({
       setSelectedTxIds(validDefaults.slice(0, 4));
       return;
     }
-    const validFirst = mempool
-      .filter(t => t.fee >= 0 && t.signedBy === t.sender && (ledger[t.sender] === undefined || t.inputAmount <= ledger[t.sender]))
-      .slice(0, 2);
-    const ids = validFirst.length > 0 ? validFirst.map(t => t.id) : mempool.slice(0, 2).map(t => t.id);
-    setSelectedTxIds(ids);
-  }, [mempool, defaultSelectedTxIds, ledger]);
+    setSelectedTxIds(mempool.slice(0, 2).map(t => t.id));
+  }, [mempool, defaultSelectedTxIds]);
 
   // Preserve exact selectedTxIds order so client and server compute identical Merkle roots
   const selectedTxs = useMemo(
@@ -251,10 +247,22 @@ export default function MiningView({
         setStatusMsg(prev => prev ?? { text: `Invalid block submitted (${seconds}s cooldown).`, isError: true });
       }
     });
+    socket.on('tamper_cleared', () => {
+      setTamperDismissed(true);
+      setStatusMsg({ text: 'Tamper check passed. Mining resumed.', isError: false });
+    });
+    socket.on('tamper_penalty', ({ seconds }: { seconds: number }) => {
+      setTamperDismissed(true);
+      setLocked(true);
+      setLockTimer(seconds);
+      setStatusMsg({ text: `Incorrect block selected. ${seconds}-second cooldown.`, isError: true });
+    });
     return () => {
       socket.off('block_rejected');
       socket.off('mining_error');
       socket.off('mining_lockout');
+      socket.off('tamper_cleared');
+      socket.off('tamper_penalty');
     };
   }, [socket, addLog]);
 
@@ -283,11 +291,8 @@ export default function MiningView({
 
   const handleTamper = (choseA: boolean) => {
     if (!tamperChallenge || tamperDismissed) return;
-    const choseValid = tamperChallenge.validIsA ? choseA : !choseA;
     setTamperDismissed(true);
-    if (choseValid) setStatusMsg({ text: 'Tamper check passed. Mining resumed.', isError: false });
-    else { setLocked(true); setLockTimer(10); setStatusMsg({ text: 'Incorrect block selected. 10-second cooldown.', isError: true }); }
-    socket.emit('resolve_tamper', { choseValid });
+    socket.emit('resolve_tamper', { choseA });
   };
 
   const upgrade = (level: number) => socket.emit('upgrade_miner', { level });
@@ -306,7 +311,7 @@ export default function MiningView({
     : null;
 
   return (
-    <div className="min-h-screen bg-zinc-950 p-4 max-w-5xl mx-auto">
+    <div className="min-h-screen bg-zinc-950 p-4 pt-16 xl:pt-4 max-w-5xl mx-auto">
       {halvingAlert && (
         <div className="bg-amber-950/70 border border-amber-500/70 text-amber-200 text-center py-2.5 px-4 rounded-xl mb-4 font-semibold text-sm">
           Halving Event: Block subsidy reduced to {currentBlockReward} coins
@@ -431,8 +436,8 @@ export default function MiningView({
           </p>
           <div className="grid grid-cols-2 gap-3">
             {[
-              { blk: tamperChallenge.validIsA ? tamperChallenge.validBlock : tamperChallenge.tamperedBlock, isA: true },
-              { blk: tamperChallenge.validIsA ? tamperChallenge.tamperedBlock : tamperChallenge.validBlock, isA: false },
+              { blk: tamperChallenge.blockA, isA: true },
+              { blk: tamperChallenge.blockB, isA: false },
             ].map(({ blk, isA }) => (
               <button
                 key={isA ? 'a' : 'b'}
