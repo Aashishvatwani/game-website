@@ -47,7 +47,7 @@ export default function App() {
   useEffect(() => {
     if (isAdmin) return;
 
-    const socket = io(SERVER_URL, { transports: ['websocket'] });
+    const socket = io(SERVER_URL, { transports: ['websocket', 'polling'] });
     socketRef.current = socket;
 
     socket.on('game_state', (state: {

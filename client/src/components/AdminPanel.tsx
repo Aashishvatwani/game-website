@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+const SERVER_URL = (import.meta.env.VITE_SERVER_URL || '').replace(/\/+$/, '');
+
 interface Telemetry {
   phase: string;
   playerCount: number;
@@ -12,7 +14,7 @@ interface Telemetry {
 }
 
 async function adminFetch(path: string, secret: string, body?: object) {
-  return fetch(`/api/admin${path}`, {
+  return fetch(`${SERVER_URL}/api/admin${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
     body: body ? JSON.stringify(body) : undefined,
